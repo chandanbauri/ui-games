@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <title>DUO BOARD | 2-Player Online Arena</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script
+    src="https://cdn.jsdelivr.net/npm/peerjs@1.5.5/dist/peerjs.min.js"
+    integrity="sha384-x0YgkOr/3UOZP2CRDxGW9e0Q+2Qjyr3uJrm4xU32Y7ZCNAo7Cc7bjhrZMi/dwczu"
+    crossorigin="anonymous"
+    referrerpolicy="no-referrer"
+    defer
+  ></script>
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <h1>DUO<span class="accent">BOARD</span></h1>
+      <span class="subtitle">2-Player Real-Time Arena</span>
+    </div>
+
+    <div class="presence" aria-label="Room occupancy">
+      <span id="online-pill" class="pill pill-waiting">
+        <span class="dot" aria-hidden="true"></span>
+        <span id="online-count">0 / 2 Online</span>
+      </span>
+      <span id="role-pill" class="pill pill-role" hidden></span>
+    </div>
+  </header>
+
+  <main id="app-main">
+    <section id="gate-panel" class="gate-card" aria-labelledby="gate-title" hidden>
+      <div class="gate-badge" id="gate-badge">2 / 2 FULL</div>
+      <h2 id="gate-title">Room Currently Full</h2>
+      <p id="gate-message">Only two players can be online at once. Try again after a player leaves.</p>
+      <button type="button" id="retry-btn" class="btn btn-primary">Check Slot Again</button>
+    </section>
+
+    <section id="picker-panel" class="picker-card" aria-labelledby="picker-title" hidden>
+      <div class="gate-badge">PLAYER 1 • CHOOSE GAME</div>
+      <h2 id="picker-title">What do you want to play?</h2>
+      <p class="picker-sub">Player 2 will join directly into the game you choose.</p>
+      <div class="game-choices">
+        <button type="button" class="choice-btn" data-game="ludo">
+          <span class="choice-num">01</span>
+          <span class="choice-name">Ludo</span>
+          <span class="choice-meta">4-token opposite-corner race</span>
+        </button>
+        <button type="button" class="choice-btn" data-game="ttt">
+          <span class="choice-num">02</span>
+          <span class="choice-name">Tic Tac Toe</span>
+          <span class="choice-meta">3×3 X vs O rounds</span>
+        </button>
+        <button type="button" class="choice-btn" data-game="snl">
+          <span class="choice-num">03</span>
+          <span class="choice-name">Snake &amp; Ladder</span>
+          <span class="choice-meta">1 to 100 climb &amp; slide</span>
+        </button>
+      </div>
+    </section>
+
+    <div id="arena-shell" class="arena" hidden>
+      <div class="arena-head">
+        <h2 id="game-title" class="game-title">Ludo</h2>
+        <button type="button" id="change-game-btn" class="btn btn-secondary" hidden>Change Game</button>
+      </div>
+
+      <section class="status-bar" aria-label="Match status">
+        <div class="turn-wrap">
+          <span id="turn-badge" class="turn-badge">Waiting for P2</span>
+          <p id="event-text" class="event-text" aria-live="polite">Connecting to 2-player room…</p>
+        </div>
+
+        <div class="controls">
+          <div id="dice-box" class="dice-box" hidden>
+            <span id="dice-face" class="dice-face" aria-label="Last dice roll">–</span>
+            <button type="button" id="roll-btn" class="btn btn-primary">Roll Dice</button>
+          </div>
+          <button type="button" id="reset-btn" class="btn btn-secondary">New Game</button>
+        </div>
+      </section>
+
+      <div id="scoreboard" class="scoreboard" aria-label="Game details"></div>
+
+      <section id="board-stage" class="board-stage" aria-label="Game board"></section>
+    </div>
+  </main>
+</body>
+</html>
