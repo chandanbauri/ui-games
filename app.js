@@ -1,6 +1,7 @@
 import {
   createInitialState,
   applyAction,
+  isGameUnfinished,
   getLegalLudoMoves,
   ludoTokenRC,
   ludoTrackIndex,
@@ -11,6 +12,7 @@ import {
   snlSquareToRC,
 } from './games.js';
 import { createRoomClient } from './net.js';
+import { createStage3D } from './stage3d.js';
 
 const GAME_NAMES = {
   ludo: 'Ludo',
@@ -19,6 +21,8 @@ const GAME_NAMES = {
 };
 
 const el = {
+  bgCanvas: document.getElementById('bg-3d'),
+  diceCanvas: document.getElementById('dice-3d'),
   onlinePill: document.getElementById('online-pill'),
   onlineCount: document.getElementById('online-count'),
   rolePill: document.getElementById('role-pill'),
@@ -40,6 +44,14 @@ const el = {
   resetBtn: document.getElementById('reset-btn'),
   scoreboard: document.getElementById('scoreboard'),
   boardStage: document.getElementById('board-stage'),
+  chatWidget: document.getElementById('chat-widget'),
+  chatPanel: document.getElementById('chat-panel'),
+  chatToggle: document.getElementById('chat-toggle'),
+  chatClose: document.getElementById('chat-close'),
+  chatBadge: document.getElementById('chat-badge'),
+  chatMessages: document.getElementById('chat-messages'),
+  chatForm: document.getElementById('chat-form'),
+  chatInput: document.getElementById('chat-input'),
 };
 
 let status = {
@@ -49,16 +61,43 @@ let status = {
   message: 'Connecting to 2-player room…',
 };
 let state = createInitialState();
+let prevSnap = null;
+let chatOpen = false;
+let seenChatCount = 0;
+let unreadChat = 0;
+let stage3d = { ready: false, rollDie() {}, burst() {}, setAccent() {} };
+
+const reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+function animateEl(node, keyframes, options) {
+  if (!node || reducedMotionQuery.matches || typeof node.animate !== 'function') return;
+  node.animate(keyframes, options);
+}
 
 const room = createRoomClient({
   getInitialState: createInitialState,
   reduceAction: applyAction,
+  isResumable: isGameUnfinished,
   onStatus(nextStatus) {
     status = nextStatus;
     render();
   },
   onState(nextState) {
+    const prevLen = state.chat?.length || 0;
     state = nextState;
+    const nextList = state.chat || [];
+    if (nextList.length < seenChatCount) {
+      seenChatCount = nextList.length;
+      unreadChat = 0;
+    }
+    if (nextList.length > prevLen && !chatOpen) {
+      for (let i = Math.max(prevLen, seenChatCount); i < nextList.length; i += 1) {
+        if (nextList[i].from !== status.role) unreadChat += 1;
+      }
+    }
+    if (chatOpen) {
+      seenChatCount = nextList.length;
+      unreadChat = 0;
+    }
     render();
   },
 });
@@ -182,6 +221,7 @@ function renderControls() {
   } else {
     el.diceBox.hidden = true;
   }
+  stage3d.setAccent(ready ? gState.turn : status.role || 1);
 }
 
 function renderTtt() {
@@ -218,6 +258,17 @@ function renderTtt() {
     if (ttt.winLine?.includes(idx)) btn.classList.add('win-cell');
     btn.disabled = !myTurn || cell !== null;
     btn.addEventListener('click', () => room.sendAction({ type: 'TTT_MARK', index: idx }));
+    if (cell && prevSnap?.tttCells?.[idx] !== cell) {
+      animateEl(
+        btn,
+        [
+          { transform: 'scale(0.35) rotate(-14deg)', opacity: 0.2 },
+          { transform: 'scale(1.08) rotate(3deg)', opacity: 1, offset: 0.65 },
+          { transform: 'scale(1) rotate(0deg)', opacity: 1 },
+        ],
+        { duration: 360, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
+      );
+    }
     grid.append(btn);
   });
 
@@ -278,6 +329,7 @@ function buildSnlSvg() {
 
     svg.append(
       svgEl('path', {
+        class: 'snl-snake-path',
         d: `M ${x1} ${y1} Q ${cx1} ${cy1}, ${mx} ${my} Q ${cx2} ${cy2}, ${x2} ${y2}`,
         fill: 'none', stroke: '#ff4d94', 'stroke-width': 1.8, 'stroke-linecap': 'round', opacity: 0.92,
       }),
@@ -322,8 +374,22 @@ function renderSnl() {
     if (sq <= 0) continue;
     const holder = document.createElement('div');
     holder.className = 'snl-tokens';
-    if (snl.pos[1] === sq) holder.append(makeTokenEl(1, '●'));
-    if (snl.pos[2] === sq) holder.append(makeTokenEl(2, '◆'));
+    for (const p of [1, 2]) {
+      if (snl.pos[p] !== sq) continue;
+      const tok = makeTokenEl(p, p === 1 ? '●' : '◆');
+      if (prevSnap?.snlPos?.[p] !== sq) {
+        animateEl(
+          tok,
+          [
+            { transform: 'translateY(-14px) scale(0.5)' },
+            { transform: 'translateY(2px) scale(1.22)', offset: 0.6 },
+            { transform: 'translateY(0) scale(1)' },
+          ],
+          { duration: 420, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
+        );
+      }
+      holder.append(tok);
+    }
     cells.get(sq)?.append(holder);
   }
 
@@ -392,25 +458,200 @@ function renderLudo() {
       const movable = p === status.role && legal.has(idx);
       const symbol = p === 1 ? '●' : '◆';
       const label = `Move Player ${p} token ${idx + 1}`;
-      cell.append(
-        makeTokenEl(p, symbol, movable, label, () => {
-          room.sendAction({ type: 'LUDO_MOVE', tokenIndex: idx });
-        }),
-      );
+      const tok = makeTokenEl(p, symbol, movable, label, () => {
+        room.sendAction({ type: 'LUDO_MOVE', tokenIndex: idx });
+      });
+      if (prevSnap?.ludoTokens?.[p]?.[idx] !== progress) {
+        animateEl(
+          tok,
+          [
+            { transform: 'translateY(-12px) scale(0.55)' },
+            { transform: 'translateY(2px) scale(1.22)', offset: 0.65 },
+            { transform: 'translateY(0) scale(1)' },
+          ],
+          { duration: 380, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
+        );
+      }
+      cell.append(tok);
     });
   }
 
   el.boardStage.replaceChildren(board);
 }
 
-function render() {
-  const inGame = renderStatusHeader();
-  if (!inGame) return;
-  renderControls();
-  if (state.activeGame === 'ttt') renderTtt();
-  else if (state.activeGame === 'snl') renderSnl();
-  else renderLudo();
+function renderChat() {
+  const active = (status.role === 1 || status.role === 2)
+    && status.phase !== 'full'
+    && status.phase !== 'error'
+    && Boolean(state.activeGame);
+
+  el.chatWidget.hidden = !active;
+  if (!active) return;
+
+  el.chatPanel.hidden = !chatOpen;
+  el.chatToggle.setAttribute('aria-expanded', String(chatOpen));
+  el.chatBadge.hidden = chatOpen || unreadChat === 0;
+  el.chatBadge.textContent = unreadChat > 9 ? '9+' : String(unreadChat);
+
+  const msgs = state.chat || [];
+  if (msgs.length === 0) {
+    const empty = document.createElement('p');
+    empty.className = 'chat-empty';
+    empty.textContent = 'No messages yet. Chat deletes as soon as both players leave.';
+    el.chatMessages.replaceChildren(empty);
+  } else {
+    const nodes = msgs.map((m, idx) => {
+      const item = document.createElement('div');
+      item.className = `chat-msg p${m.from}${m.from === status.role ? ' mine' : ''}`;
+      const sender = document.createElement('span');
+      sender.className = 'chat-sender';
+      sender.textContent = m.from === 1 ? 'P1 ●' : 'P2 ◆';
+      const body = document.createElement('span');
+      body.className = 'chat-body';
+      body.textContent = m.text;
+      item.append(sender, body);
+      if (prevSnap && idx >= prevSnap.chatLen) {
+        animateEl(
+          item,
+          [
+            { opacity: 0, transform: 'translateY(8px) scale(0.95)' },
+            { opacity: 1, transform: 'translateY(0) scale(1)' },
+          ],
+          { duration: 240, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
+        );
+      }
+      return item;
+    });
+    el.chatMessages.replaceChildren(...nodes);
+    el.chatMessages.scrollTop = el.chatMessages.scrollHeight;
+  }
 }
+
+function triggerStateEffects() {
+  const g = state.activeGame;
+  if (!g) return;
+
+  if (prevSnap?.activeGame !== g) {
+    animateEl(
+      el.boardStage,
+      [
+        { opacity: 0.4, transform: 'scale(0.96) translateY(8px)' },
+        { opacity: 1, transform: 'scale(1) translateY(0)' },
+      ],
+      { duration: 360, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
+    );
+  }
+
+  if (g === 'ttt') {
+    if (state.ttt.winner && !prevSnap?.tttWinner) {
+      stage3d.burst('win', state.ttt.winner === 'draw' ? 1 : state.ttt.winner);
+    } else if (prevSnap?.tttCells?.some((c, i) => c !== state.ttt.cells[i])) {
+      const changed = state.ttt.cells.find((c, i) => c !== prevSnap.tttCells[i]);
+      if (changed) stage3d.burst('move', changed);
+    }
+  } else if (g === 'snl') {
+    if (state.snl.lastRoll && (state.snl.lastRoll !== prevSnap?.snlRoll || state.snl.lastEvent !== prevSnap?.snlEvent)) {
+      stage3d.rollDie(state.snl.lastRoll, prevSnap?.snlTurn || state.snl.turn);
+    } else if (!state.snl.lastRoll && prevSnap?.snlRoll) {
+      stage3d.rollDie(null, 1);
+    }
+    if (state.snl.winner && !prevSnap?.snlWinner) {
+      stage3d.burst('win', state.snl.winner);
+    } else if (prevSnap?.snlPos) {
+      for (const p of [1, 2]) {
+        const diff = Math.abs(state.snl.pos[p] - prevSnap.snlPos[p]);
+        if (diff > 6) stage3d.burst('special', p);
+        else if (diff > 0) stage3d.burst('move', p);
+      }
+    }
+  } else if (g === 'ludo') {
+    const rolledNew = state.ludo.roll
+      && prevSnap?.ludoPhase === 'roll'
+      && (state.ludo.phase === 'move' || state.ludo.lastEvent !== prevSnap?.ludoEvent);
+    if (rolledNew) {
+      stage3d.rollDie(state.ludo.roll, prevSnap?.ludoTurn || state.ludo.turn);
+    } else if (!state.ludo.roll && prevSnap?.ludoRoll) {
+      stage3d.rollDie(null, 1);
+    }
+    if (state.ludo.winner && !prevSnap?.ludoWinner) {
+      stage3d.burst('win', state.ludo.winner);
+    } else if (prevSnap?.ludoTokens) {
+      for (const p of [1, 2]) {
+        const prevT = prevSnap.ludoTokens[p];
+        const curT = state.ludo.tokens[p];
+        for (let i = 0; i < curT.length; i += 1) {
+          if (curT[i] !== prevT[i] && curT[i] === -1) stage3d.burst('special', p === 1 ? 2 : 1);
+          else if (curT[i] !== prevT[i] && curT[i] === 56) stage3d.burst('special', p);
+        }
+      }
+    }
+  }
+}
+
+function captureSnap() {
+  return {
+    activeGame: state.activeGame,
+    chatLen: state.chat?.length || 0,
+    tttCells: [...state.ttt.cells],
+    tttWinner: state.ttt.winner,
+    snlPos: { ...state.snl.pos },
+    snlRoll: state.snl.lastRoll,
+    snlTurn: state.snl.turn,
+    snlEvent: state.snl.lastEvent,
+    snlWinner: state.snl.winner,
+    ludoTokens: { 1: [...state.ludo.tokens[1]], 2: [...state.ludo.tokens[2]] },
+    ludoRoll: state.ludo.roll,
+    ludoTurn: state.ludo.turn,
+    ludoPhase: state.ludo.phase,
+    ludoEvent: state.ludo.lastEvent,
+    ludoWinner: state.ludo.winner,
+  };
+}
+
+function render() {
+  renderChat();
+  const inGame = renderStatusHeader();
+  if (inGame) {
+    renderControls();
+    if (state.activeGame === 'ttt') renderTtt();
+    else if (state.activeGame === 'snl') renderSnl();
+    else renderLudo();
+    triggerStateEffects();
+  }
+  prevSnap = captureSnap();
+}
+
+function toggleChat(nextOpen) {
+  chatOpen = nextOpen;
+  if (chatOpen) {
+    unreadChat = 0;
+    seenChatCount = state.chat?.length || 0;
+  }
+  renderChat();
+  if (chatOpen) el.chatInput.focus();
+}
+
+el.chatToggle.addEventListener('click', () => toggleChat(!chatOpen));
+el.chatClose.addEventListener('click', () => {
+  toggleChat(false);
+  el.chatToggle.focus();
+});
+
+el.chatPanel.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && chatOpen) {
+    toggleChat(false);
+    el.chatToggle.focus();
+  }
+});
+
+el.chatForm.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const text = el.chatInput.value.trim();
+  if (!text) return;
+  room.sendAction({ type: 'CHAT_SEND', text });
+  el.chatInput.value = '';
+  el.chatInput.focus();
+});
 
 for (const btn of el.choiceButtons) {
   btn.addEventListener('click', () => {
@@ -437,3 +678,13 @@ el.retryBtn.addEventListener('click', () => {
 
 render();
 room.connect();
+createStage3D({
+  bgCanvas: el.bgCanvas,
+  diceCanvas: el.diceCanvas,
+  diceFallback: el.diceFace,
+}).then((instance) => {
+  stage3d = instance;
+  const g = state.activeGame;
+  if (g === 'snl' && state.snl.lastRoll) stage3d.rollDie(state.snl.lastRoll, state.snl.turn);
+  if (g === 'ludo' && state.ludo.roll) stage3d.rollDie(state.ludo.roll, state.ludo.turn);
+});

@@ -77,10 +77,16 @@ export function createLudoState() {
 export function createInitialState() {
   return {
     activeGame: null,
+    chat: [],
     ttt: createTttState(),
     snl: createSnlState(),
     ludo: createLudoState(),
   };
+}
+
+export function isGameUnfinished(state) {
+  if (!state?.activeGame) return false;
+  return state[state.activeGame]?.winner == null;
 }
 
 export function snlSquareToRC(sq) {
@@ -309,6 +315,14 @@ const GAME_HANDLERS = {
 
 export function applyAction(state, player, action, rng = Math.random) {
   if (!action || (player !== 1 && player !== 2)) return state;
+
+  if (action.type === 'CHAT_SEND') {
+    const text = String(action.text ?? '').trim().slice(0, 240);
+    if (!text) return state;
+    const next = cloneState(state);
+    next.chat = [...(next.chat || []), { from: player, text }].slice(-100);
+    return next;
+  }
 
   if (action.type === 'SELECT_GAME') {
     if (player !== 1) return state;

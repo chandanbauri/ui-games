@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createInitialState, applyAction } from './games.js';
+import { createInitialState, applyAction, isGameUnfinished } from './games.js';
 import { createRoomClient } from './net.js';
 
 function createMockPeerEnv() {
@@ -116,6 +116,7 @@ test('Room enforces strict 2-player lock, rejects 3rd player, syncs moves, and f
   const makeClient = (log, setState) => createRoomClient({
     getInitialState: createInitialState,
     reduceAction: applyAction,
+    isResumable: isGameUnfinished,
     onStatus: (st) => log.push(st),
     onState: (st) => setState(st),
   });
@@ -176,5 +177,85 @@ test('Room enforces strict 2-player lock, rejects 3rd player, syncs moves, and f
 
   c1.destroy();
   c3.destroy();
+  await tick();
+});
+
+test('Unfinished game and chat resume on host failover, and clear once both close', async () => {
+  createMockPeerEnv();
+
+  const log1 = [];
+  const log2 = [];
+  const logReturn = [];
+  let s1 = null;
+  let s2 = null;
+  let sReturn = null;
+
+  const makeClient = (log, setState) => createRoomClient({
+    getInitialState: createInitialState,
+    reduceAction: applyAction,
+    isResumable: isGameUnfinished,
+    onStatus: (st) => log.push(st),
+    onState: (st) => setState(st),
+  });
+
+  const c1 = makeClient(log1, (st) => { s1 = st; });
+  c1.connect();
+  await tick();
+  c1.sendAction({ type: 'SELECT_GAME', game: 'ttt' });
+
+  const c2 = makeClient(log2, (st) => { s2 = st; });
+  c2.connect();
+  await tick();
+
+  c1.sendAction({ type: 'TTT_MARK', index: 0 });
+  c1.sendAction({ type: 'CHAT_SEND', text: 'brb' });
+  await tick();
+  assert.equal(s2.ttt.cells[0], 1);
+  assert.equal(s2.chat[0].text, 'brb');
+
+  // Host (P1) leaves mid-game while P2 stays connected -> P2 promotes to Host keeping Seat 2 & state
+  c1.destroy();
+  await tick(1050);
+  assert.equal(log2.at(-1).phase, 'waiting');
+  assert.equal(log2.at(-1).role, 2);
+  assert.equal(s2.ttt.cells[0], 1);
+  assert.equal(s2.chat[0].text, 'brb');
+
+  // Returning player rejoins -> assigned Seat 1 and resumes exact board & chat
+  const cReturn = makeClient(logReturn, (st) => { sReturn = st; });
+  cReturn.connect();
+  await tick();
+  assert.equal(logReturn.at(-1).phase, 'ready');
+  assert.equal(logReturn.at(-1).role, 1);
+  assert.equal(sReturn.ttt.cells[0], 1);
+  assert.equal(sReturn.chat[0].text, 'brb');
+
+  // Finish the game, then host drops -> remaining user starts fresh (finished game is not resumed)
+  c2.sendAction({ type: 'TTT_MARK', index: 3 });
+  await tick();
+  cReturn.sendAction({ type: 'TTT_MARK', index: 1 });
+  await tick();
+  c2.sendAction({ type: 'TTT_MARK', index: 4 });
+  await tick();
+  cReturn.sendAction({ type: 'TTT_MARK', index: 2 });
+  await tick();
+  assert.equal(sReturn.ttt.winner, 1);
+
+  c2.destroy();
+  await tick(1050);
+  assert.equal(sReturn.activeGame, null);
+  assert.deepEqual(sReturn.chat, []);
+
+  // Both close -> brand new session starts completely empty
+  cReturn.destroy();
+  await tick();
+  const logFresh = [];
+  let sFresh = null;
+  const cFresh = makeClient(logFresh, (st) => { sFresh = st; });
+  cFresh.connect();
+  await tick();
+  assert.equal(sFresh.activeGame, null);
+  assert.deepEqual(sFresh.chat, []);
+  cFresh.destroy();
   await tick();
 });

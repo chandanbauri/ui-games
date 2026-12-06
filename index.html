@@ -7,6 +7,23 @@
   <meta name="referrer" content="strict-origin-when-cross-origin">
   <title>DUO BOARD | 2-Player Online Arena</title>
   <link rel="stylesheet" href="./styles.css">
+  <link
+    rel="modulepreload"
+    href="https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js"
+    integrity="sha384-IDC7sAMAIMB/TZ6dgKKPPAKZ2bXXXP8+FBMBC8cU319eBhKITx+PaalhfDkDNH28"
+    crossorigin="anonymous"
+    referrerpolicy="no-referrer"
+  >
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js"
+      },
+      "integrity": {
+        "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js": "sha384-IDC7sAMAIMB/TZ6dgKKPPAKZ2bXXXP8+FBMBC8cU319eBhKITx+PaalhfDkDNH28"
+      }
+    }
+  </script>
   <script
     src="https://cdn.jsdelivr.net/npm/peerjs@1.5.5/dist/peerjs.min.js"
     integrity="sha384-x0YgkOr/3UOZP2CRDxGW9e0Q+2Qjyr3uJrm4xU32Y7ZCNAo7Cc7bjhrZMi/dwczu"
@@ -17,6 +34,7 @@
   <script type="module" src="./app.js"></script>
 </head>
 <body>
+  <canvas id="bg-3d" class="bg-3d" aria-hidden="true"></canvas>
   <header class="topbar">
     <div class="brand">
       <h1>DUO<span class="accent">BOARD</span></h1>
@@ -77,7 +95,8 @@
 
         <div class="controls">
           <div id="dice-box" class="dice-box" hidden>
-            <span id="dice-face" class="dice-face" aria-label="Last dice roll">–</span>
+            <canvas id="dice-3d" class="dice-3d" width="52" height="52" aria-hidden="true" hidden></canvas>
+            <span id="dice-face" class="dice-face" aria-live="polite" aria-label="Last dice roll">–</span>
             <button type="button" id="roll-btn" class="btn btn-primary">Roll Dice</button>
           </div>
           <button type="button" id="reset-btn" class="btn btn-secondary">New Game</button>
@@ -89,5 +108,37 @@
       <section id="board-stage" class="board-stage" aria-label="Game board"></section>
     </div>
   </main>
+
+  <aside id="chat-widget" class="chat-widget" aria-label="Session chat" hidden>
+    <section id="chat-panel" class="chat-panel" aria-labelledby="chat-heading" hidden>
+      <div class="chat-head">
+        <div>
+          <h2 id="chat-heading">Session Chat</h2>
+          <p class="chat-note">Deletes when both leave</p>
+        </div>
+        <button type="button" id="chat-close" class="chat-close" aria-label="Close chat">×</button>
+      </div>
+      <div id="chat-messages" class="chat-messages" role="log" aria-live="polite" tabindex="0"></div>
+      <form id="chat-form" class="chat-form">
+        <label for="chat-input" class="visually-hidden">Chat message</label>
+        <input
+          id="chat-input"
+          name="message"
+          type="text"
+          maxlength="240"
+          autocomplete="off"
+          enterkeyhint="send"
+          placeholder="Message…"
+          required
+        >
+        <button type="submit" class="btn btn-primary chat-send">Send</button>
+      </form>
+    </section>
+
+    <button type="button" id="chat-toggle" class="btn btn-primary chat-toggle" aria-expanded="false" aria-controls="chat-panel">
+      <span>Chat</span>
+      <span id="chat-badge" class="chat-badge" hidden>0</span>
+    </button>
+  </aside>
 </body>
 </html>

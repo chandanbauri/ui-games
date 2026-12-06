@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   createInitialState,
   applyAction,
+  isGameUnfinished,
   getLegalLudoMoves,
   ludoTrackIndex,
   ludoTokenRC,
@@ -23,6 +24,20 @@ test('First screen starts unselected and only Player 1 can choose or change the 
   const chosen = applyAction(init, 1, { type: 'SELECT_GAME', game: 'ludo' });
   assert.equal(chosen.activeGame, 'ludo');
   assert.equal(applyAction(chosen, 2, { type: 'SELECT_GAME', game: 'snl' }), chosen);
+  assert.equal(isGameUnfinished(init), false);
+  assert.equal(isGameUnfinished(chosen), true);
+});
+
+test('Session chat trims whitespace, ignores blanks, and caps history', () => {
+  let s = createInitialState();
+  assert.equal(applyAction(s, 1, { type: 'CHAT_SEND', text: '   ' }), s);
+
+  s = applyAction(s, 1, { type: 'CHAT_SEND', text: '  hello  ' });
+  s = applyAction(s, 2, { type: 'CHAT_SEND', text: 'hi!' });
+  assert.deepEqual(s.chat.map(({ from, text }) => ({ from, text })), [
+    { from: 1, text: 'hello' },
+    { from: 2, text: 'hi!' },
+  ]);
 });
 
 test('Tic Tac Toe enforces turns, detects wins, and resets cleanly', () => {

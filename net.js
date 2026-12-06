@@ -17,13 +17,17 @@ export function getLobbyId(loc = window.location) {
   return `uigames-v1-${(hash >>> 0).toString(36)}`;
 }
 
-export function createRoomClient({ onStatus, onState, getInitialState, reduceAction }) {
+export function createRoomClient({ onStatus, onState, getInitialState, reduceAction, isResumable = () => false }) {
   const lobbyId = getLobbyId();
   let peer = null;
   let guestConn = null;
   let hostConn = null;
-  let role = null;
+  let isHost = false;
+  let seat = null;
   let hostState = getInitialState();
+  let lastSyncedState = null;
+  let pendingResume = null;
+  let resumeRetries = 0;
   let heartbeatTimer = null;
   let connectTimer = null;
   let lastSeen = 0;
@@ -70,12 +74,15 @@ export function createRoomClient({ onStatus, onState, getInitialState, reduceAct
       try { guestConn.close(); } catch {}
       guestConn = null;
     }
-    if (!destroyed && role === 1) {
+    if (!destroyed && isHost) {
+      const other = seat === 1 ? 2 : 1;
       onStatus({
         phase: 'waiting',
-        role: 1,
+        role: seat,
         onlineCount: 1,
-        message: 'Player 2 left — waiting for another player (1/2 online)',
+        message: isResumable(hostState)
+          ? `Player ${other} left — game paused, waiting to resume (1/2 online)`
+          : `Player ${other} left — waiting for another player (1/2 online)`,
       });
     }
   }
@@ -106,13 +113,21 @@ export function createRoomClient({ onStatus, onState, getInitialState, reduceAct
 
   function handleHostDrop() {
     if (destroyed || lockedFull) return;
+    if (isResumable(lastSyncedState) && seat) {
+      pendingResume = { state: lastSyncedState, seat };
+    } else {
+      pendingResume = null;
+    }
     teardownPeer();
-    role = null;
+    isHost = false;
+    seat = null;
     onStatus({
       phase: 'connecting',
       role: null,
       onlineCount: 0,
-      message: 'Player 1 disconnected — attempting to reconnect…',
+      message: pendingResume
+        ? 'Host disconnected — preserving game state and reconnecting…'
+        : 'Player 1 disconnected — attempting to reconnect…',
     });
     connectTimer = setTimeout(() => {
       if (!destroyed) connect();
@@ -121,12 +136,26 @@ export function createRoomClient({ onStatus, onState, getInitialState, reduceAct
 
   function becomeHost(claimedPeer) {
     peer = claimedPeer;
-    role = 1;
+    isHost = true;
+    resumeRetries = 0;
+    if (pendingResume) {
+      hostState = pendingResume.state;
+      seat = pendingResume.seat;
+      pendingResume = null;
+    } else {
+      hostState = getInitialState();
+      seat = 1;
+    }
+    const guestSeat = seat === 1 ? 2 : 1;
+    const waitingMsg = isResumable(hostState)
+      ? `Game paused — waiting for Player ${guestSeat} to resume (1/2 online)`
+      : 'Waiting for Player 2 to join (1/2 online)';
+
     onStatus({
       phase: 'waiting',
-      role: 1,
+      role: seat,
       onlineCount: 1,
-      message: 'Waiting for Player 2 to join (1/2 online)',
+      message: waitingMsg,
     });
     onState(hostState);
 
@@ -148,12 +177,12 @@ export function createRoomClient({ onStatus, onState, getInitialState, reduceAct
       conn.on('open', () => {
         clearTimeout(openTimeout);
         startHostHeartbeat();
-        safeSend(conn, { type: 'WELCOME', role: 2, state: hostState });
+        safeSend(conn, { type: 'WELCOME', role: guestSeat, state: hostState });
         onStatus({
           phase: 'ready',
-          role: 1,
+          role: seat,
           onlineCount: 2,
-          message: '2/2 online — playing as Player 1',
+          message: `2/2 online — playing as Player ${seat}`,
         });
       });
 
@@ -166,7 +195,7 @@ export function createRoomClient({ onStatus, onState, getInitialState, reduceAct
           return;
         }
         if (msg.type === 'ACTION') {
-          hostState = reduceAction(hostState, 2, msg.action);
+          hostState = reduceAction(hostState, guestSeat, msg.action);
           safeSend(guestConn, { type: 'STATE', state: hostState });
           onState(hostState);
         }
@@ -192,7 +221,7 @@ export function createRoomClient({ onStatus, onState, getInitialState, reduceAct
       if (destroyed) return;
       onStatus({
         phase: 'error',
-        role,
+        role: seat,
         onlineCount: guestConn?.open ? 2 : 1,
         message: `Connection error (${err?.type || 'unknown'}). Retry to reconnect.`,
       });
@@ -231,6 +260,7 @@ export function createRoomClient({ onStatus, onState, getInitialState, reduceAct
         if (msg.type === 'ROOM_FULL') {
           settled = true;
           lockedFull = true;
+          pendingResume = null;
           teardownPeer();
           onStatus({
             phase: 'full',
@@ -242,19 +272,23 @@ export function createRoomClient({ onStatus, onState, getInitialState, reduceAct
         }
         if (msg.type === 'WELCOME') {
           settled = true;
+          resumeRetries = 0;
           clearTimeout(connectTimer);
-          role = 2;
+          isHost = false;
+          seat = msg.role;
+          lastSyncedState = msg.state;
           startGuestWatchdog();
           onStatus({
             phase: 'ready',
-            role: 2,
+            role: seat,
             onlineCount: 2,
-            message: '2/2 online — playing as Player 2',
+            message: `2/2 online — playing as Player ${seat}`,
           });
           onState(msg.state);
           return;
         }
         if (msg.type === 'STATE') {
+          lastSyncedState = msg.state;
           onState(msg.state);
           return;
         }
@@ -275,6 +309,19 @@ export function createRoomClient({ onStatus, onState, getInitialState, reduceAct
       if (destroyed || lockedFull) return;
       settled = true;
       teardownPeer();
+      if (err?.type === 'peer-unavailable' && resumeRetries < 4) {
+        resumeRetries += 1;
+        onStatus({
+          phase: 'connecting',
+          role: null,
+          onlineCount: 0,
+          message: 'Waiting for slot lock to release…',
+        });
+        connectTimer = setTimeout(() => {
+          if (!destroyed) connect();
+        }, 1200);
+        return;
+      }
       onStatus({
         phase: 'error',
         role: null,
@@ -288,7 +335,8 @@ export function createRoomClient({ onStatus, onState, getInitialState, reduceAct
     if (destroyed) return;
     teardownPeer();
     lockedFull = false;
-    role = null;
+    isHost = false;
+    seat = null;
 
     if (typeof window.Peer !== 'function') {
       onStatus({
@@ -347,11 +395,11 @@ export function createRoomClient({ onStatus, onState, getInitialState, reduceAct
   }
 
   function sendAction(action) {
-    if (role === 1 && (guestConn?.open || action?.type === 'SELECT_GAME')) {
-      hostState = reduceAction(hostState, 1, action);
+    if (isHost && (guestConn?.open || action?.type === 'SELECT_GAME' || action?.type === 'CHAT_SEND')) {
+      hostState = reduceAction(hostState, seat, action);
       if (guestConn?.open) safeSend(guestConn, { type: 'STATE', state: hostState });
       onState(hostState);
-    } else if (role === 2 && hostConn?.open) {
+    } else if (!isHost && hostConn?.open) {
       safeSend(hostConn, { type: 'ACTION', action });
     }
   }
@@ -362,7 +410,10 @@ export function createRoomClient({ onStatus, onState, getInitialState, reduceAct
 
   return {
     connect,
-    retry: connect,
+    retry() {
+      resumeRetries = 0;
+      connect();
+    },
     sendAction,
     destroy() {
       destroyed = true;
