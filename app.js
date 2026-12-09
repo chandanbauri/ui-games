@@ -4,7 +4,6 @@ import {
   isGameUnfinished,
   getLegalLudoMoves,
   ludoTokenRC,
-  ludoTrackIndex,
   LUDO_SAFE_INDICES,
   LUDO_YARD_SLOTS,
   SNL_LADDERS,
@@ -38,12 +37,15 @@ const el = {
   changeGameBtn: document.getElementById('change-game-btn'),
   turnBadge: document.getElementById('turn-badge'),
   eventText: document.getElementById('event-text'),
-  diceBox: document.getElementById('dice-box'),
+  actionDock: document.getElementById('action-dock'),
   diceFace: document.getElementById('dice-face'),
   rollBtn: document.getElementById('roll-btn'),
   resetBtn: document.getElementById('reset-btn'),
   scoreboard: document.getElementById('scoreboard'),
   boardStage: document.getElementById('board-stage'),
+  confirmDialog: document.getElementById('confirm-dialog'),
+  confirmTitle: document.getElementById('confirm-title'),
+  confirmDesc: document.getElementById('confirm-desc'),
   chatWidget: document.getElementById('chat-widget'),
   chatPanel: document.getElementById('chat-panel'),
   chatToggle: document.getElementById('chat-toggle'),
@@ -62,6 +64,7 @@ let status = {
 };
 let state = createInitialState();
 let prevSnap = null;
+let pendingConfirm = null;
 let chatOpen = false;
 let seenChatCount = 0;
 let unreadChat = 0;
@@ -104,6 +107,39 @@ const room = createRoomClient({
 
 const canInteract = () => status.phase === 'ready' && (status.role === 1 || status.role === 2);
 
+function confirmIfUnfinished(title, desc, action) {
+  if (!isGameUnfinished(state)) {
+    action();
+    return;
+  }
+  pendingConfirm = action;
+  el.confirmTitle.textContent = title;
+  el.confirmDesc.textContent = desc;
+  el.confirmDialog.returnValue = '';
+  el.confirmDialog.showModal();
+}
+
+el.confirmDialog.addEventListener('close', () => {
+  const confirmed = el.confirmDialog.returnValue === 'confirm';
+  el.confirmDialog.returnValue = '';
+  const fn = pendingConfirm;
+  pendingConfirm = null;
+  if (confirmed && fn) fn();
+});
+
+// Fallback light-dismiss for Safari where <dialog closedby="any"> is unsupported.
+if (!('closedBy' in HTMLDialogElement.prototype)) {
+  const outside = (e) => {
+    const r = el.confirmDialog.getBoundingClientRect();
+    return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+  };
+  let pressedOutside = false;
+  el.confirmDialog.addEventListener('pointerdown', (e) => { pressedOutside = outside(e); });
+  el.confirmDialog.addEventListener('pointerup', (e) => {
+    if (pressedOutside && outside(e)) el.confirmDialog.close();
+  });
+}
+
 function makeChip(label, value, cls = '') {
   const span = document.createElement('span');
   span.className = `score-chip ${cls}`.trim();
@@ -139,7 +175,7 @@ function showGate(badge, title, message, showRetry) {
 }
 
 function renderStatusHeader() {
-  el.onlineCount.textContent = `${status.onlineCount} / 2 Online`;
+  el.onlineCount.textContent = `${status.onlineCount} / 2`;
   el.onlinePill.className = 'pill';
   if (status.phase === 'ready') el.onlinePill.classList.add('pill-ready');
   else if (status.phase === 'full') el.onlinePill.classList.add('pill-full');
@@ -148,7 +184,7 @@ function renderStatusHeader() {
   if (status.role === 1 || status.role === 2) {
     el.rolePill.hidden = false;
     el.rolePill.className = `pill pill-p${status.role}`;
-    el.rolePill.textContent = status.role === 1 ? 'You: P1 (Pink ●)' : 'You: P2 (White ◆)';
+    el.rolePill.textContent = status.role === 1 ? 'P1 ●' : 'P2 ◆';
   } else {
     el.rolePill.hidden = true;
   }
@@ -212,14 +248,15 @@ function renderControls() {
   }
 
   if (game === 'snl' || game === 'ludo') {
-    el.diceBox.hidden = false;
+    el.actionDock.hidden = false;
     const rollVal = game === 'snl' ? state.snl.lastRoll : state.ludo.roll;
     el.diceFace.textContent = rollVal ? String(rollVal) : '–';
     const myTurn = ready && gState.turn === status.role && !gState.winner;
-    const canRoll = game === 'snl' ? myTurn : myTurn && state.ludo.phase === 'roll';
+    const canRoll = myTurn && gState.phase === 'roll';
     el.rollBtn.disabled = !canRoll;
+    el.rollBtn.textContent = myTurn && gState.phase === 'move' ? 'Tap Token to Move' : 'Roll Dice';
   } else {
-    el.diceBox.hidden = true;
+    el.actionDock.hidden = true;
   }
   stage3d.setAccent(ready ? gState.turn : status.role || 1);
 }
@@ -266,7 +303,7 @@ function renderTtt() {
           { transform: 'scale(1.08) rotate(3deg)', opacity: 1, offset: 0.65 },
           { transform: 'scale(1) rotate(0deg)', opacity: 1 },
         ],
-        { duration: 360, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
+        { duration: 340, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
       );
     }
     grid.append(btn);
@@ -329,9 +366,8 @@ function buildSnlSvg() {
 
     svg.append(
       svgEl('path', {
-        class: 'snl-snake-path',
         d: `M ${x1} ${y1} Q ${cx1} ${cy1}, ${mx} ${my} Q ${cx2} ${cy2}, ${x2} ${y2}`,
-        fill: 'none', stroke: '#ff4d94', 'stroke-width': 1.8, 'stroke-linecap': 'round', opacity: 0.92,
+        fill: 'none', stroke: '#ff4d94', 'stroke-width': 1.8, 'stroke-linecap': 'round', opacity: 0.9,
       }),
       svgEl('circle', { cx: x1, cy: y1, r: 1.9, fill: '#ff85b3' }),
       svgEl('circle', { cx: x2, cy: y2, r: 0.9, fill: '#ff4d94' }),
@@ -350,6 +386,9 @@ function renderSnl() {
     makeChip('P2 (◆)', snl.pos[2] === 0 ? 'Start' : `#${snl.pos[2]}`),
   );
 
+  const myMoveTurn = canInteract() && !snl.winner && snl.phase === 'move' && snl.turn === status.role;
+  const targetSq = myMoveTurn && snl.lastRoll ? snl.pos[status.role] + snl.lastRoll : null;
+
   const board = document.createElement('div');
   board.className = 'snl-board';
   const cells = new Map();
@@ -359,7 +398,7 @@ function renderSnl() {
     for (let c = 0; c < 10; c += 1) {
       const sq = rowFromBottom * 10 + (rowFromBottom % 2 === 0 ? c + 1 : 10 - c);
       const cell = document.createElement('div');
-      cell.className = `snl-cell${(r + c) % 2 === 1 ? ' alt' : ''}${sq === 100 ? ' goal' : ''}`;
+      cell.className = `snl-cell${(r + c) % 2 === 1 ? ' alt' : ''}${sq === 100 ? ' goal' : ''}${sq === targetSq ? ' snl-target' : ''}`;
       const num = document.createElement('span');
       num.textContent = String(sq);
       cell.append(num);
@@ -376,16 +415,23 @@ function renderSnl() {
     holder.className = 'snl-tokens';
     for (const p of [1, 2]) {
       if (snl.pos[p] !== sq) continue;
-      const tok = makeTokenEl(p, p === 1 ? '●' : '◆');
+      const movable = myMoveTurn && p === status.role;
+      const tok = makeTokenEl(
+        p,
+        p === 1 ? '●' : '◆',
+        movable,
+        `Move Player ${p} token to #${targetSq}`,
+        () => room.sendAction({ type: 'SNL_MOVE' }),
+      );
       if (prevSnap?.snlPos?.[p] !== sq) {
         animateEl(
           tok,
           [
             { transform: 'translateY(-14px) scale(0.5)' },
-            { transform: 'translateY(2px) scale(1.22)', offset: 0.6 },
+            { transform: 'translateY(2px) scale(1.2)', offset: 0.6 },
             { transform: 'translateY(0) scale(1)' },
           ],
-          { duration: 420, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
+          { duration: 380, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
         );
       }
       holder.append(tok);
@@ -393,7 +439,33 @@ function renderSnl() {
     cells.get(sq)?.append(holder);
   }
 
-  el.boardStage.replaceChildren(board);
+  const startDock = document.createElement('div');
+  startDock.className = 'snl-start-dock';
+  const atStart = [1, 2].filter((p) => snl.pos[p] === 0);
+  startDock.hidden = atStart.length === 0;
+
+  if (atStart.length > 0) {
+    const label = document.createElement('span');
+    label.textContent = 'Start Dock';
+    const wrap = document.createElement('div');
+    wrap.className = 'snl-start-tokens';
+    for (const p of atStart) {
+      const movable = myMoveTurn && p === status.role;
+      const pill = document.createElement(movable ? 'button' : 'span');
+      pill.className = `snl-start-pill p${p}`;
+      if (movable) {
+        pill.type = 'button';
+        pill.textContent = `Move ${p === 1 ? 'P1 ●' : 'P2 ◆'} → #${targetSq}`;
+        pill.addEventListener('click', () => room.sendAction({ type: 'SNL_MOVE' }));
+      } else {
+        pill.textContent = p === 1 ? 'P1 ●' : 'P2 ◆';
+      }
+      wrap.append(pill);
+    }
+    startDock.append(label, wrap);
+  }
+
+  el.boardStage.replaceChildren(board, startDock);
 }
 
 function ludoCellKind(r, c) {
@@ -436,7 +508,6 @@ function renderLudo() {
     }
   }
 
-  // Mark outer loop start & safe squares
   for (const safeIdx of LUDO_SAFE_INDICES) {
     const [r, c] = ludoTokenRC(1, 0, safeIdx);
     const cell = gridCells.get(`${r},${c}`);
@@ -466,10 +537,10 @@ function renderLudo() {
           tok,
           [
             { transform: 'translateY(-12px) scale(0.55)' },
-            { transform: 'translateY(2px) scale(1.22)', offset: 0.65 },
+            { transform: 'translateY(2px) scale(1.2)', offset: 0.65 },
             { transform: 'translateY(0) scale(1)' },
           ],
-          { duration: 380, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
+          { duration: 360, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
         );
       }
       cell.append(tok);
@@ -538,7 +609,7 @@ function triggerStateEffects() {
         { opacity: 0.4, transform: 'scale(0.96) translateY(8px)' },
         { opacity: 1, transform: 'scale(1) translateY(0)' },
       ],
-      { duration: 360, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
+      { duration: 340, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
     );
   }
 
@@ -550,7 +621,10 @@ function triggerStateEffects() {
       if (changed) stage3d.burst('move', changed);
     }
   } else if (g === 'snl') {
-    if (state.snl.lastRoll && (state.snl.lastRoll !== prevSnap?.snlRoll || state.snl.lastEvent !== prevSnap?.snlEvent)) {
+    const rolledNew = state.snl.lastRoll
+      && prevSnap?.snlPhase === 'roll'
+      && (state.snl.phase === 'move' || state.snl.lastEvent !== prevSnap?.snlEvent);
+    if (rolledNew) {
       stage3d.rollDie(state.snl.lastRoll, prevSnap?.snlTurn || state.snl.turn);
     } else if (!state.snl.lastRoll && prevSnap?.snlRoll) {
       stage3d.rollDie(null, 1);
@@ -597,6 +671,7 @@ function captureSnap() {
     snlPos: { ...state.snl.pos },
     snlRoll: state.snl.lastRoll,
     snlTurn: state.snl.turn,
+    snlPhase: state.snl.phase,
     snlEvent: state.snl.lastEvent,
     snlWinner: state.snl.winner,
     ludoTokens: { 1: [...state.ludo.tokens[1]], 2: [...state.ludo.tokens[2]] },
@@ -631,6 +706,37 @@ function toggleChat(nextOpen) {
   if (chatOpen) el.chatInput.focus();
 }
 
+for (const btn of el.choiceButtons) {
+  btn.addEventListener('click', () => {
+    room.sendAction({ type: 'SELECT_GAME', game: btn.dataset.game });
+  });
+}
+
+el.changeGameBtn.addEventListener('click', () => {
+  confirmIfUnfinished(
+    'Switch to another game?',
+    'Your current unfinished match will stay paused only if you stay in it.',
+    () => room.sendAction({ type: 'SELECT_GAME', game: null }),
+  );
+});
+
+el.rollBtn.addEventListener('click', () => {
+  const type = state.activeGame === 'snl' ? 'SNL_ROLL' : 'LUDO_ROLL';
+  room.sendAction({ type });
+});
+
+el.resetBtn.addEventListener('click', () => {
+  confirmIfUnfinished(
+    'Start a new game?',
+    'Current match progress will be cleared for both players.',
+    () => room.sendAction({ type: 'RESET_GAME' }),
+  );
+});
+
+el.retryBtn.addEventListener('click', () => {
+  room.retry();
+});
+
 el.chatToggle.addEventListener('click', () => toggleChat(!chatOpen));
 el.chatClose.addEventListener('click', () => {
   toggleChat(false);
@@ -651,29 +757,6 @@ el.chatForm.addEventListener('submit', (e) => {
   room.sendAction({ type: 'CHAT_SEND', text });
   el.chatInput.value = '';
   el.chatInput.focus();
-});
-
-for (const btn of el.choiceButtons) {
-  btn.addEventListener('click', () => {
-    room.sendAction({ type: 'SELECT_GAME', game: btn.dataset.game });
-  });
-}
-
-el.changeGameBtn.addEventListener('click', () => {
-  room.sendAction({ type: 'SELECT_GAME', game: null });
-});
-
-el.rollBtn.addEventListener('click', () => {
-  const type = state.activeGame === 'snl' ? 'SNL_ROLL' : 'LUDO_ROLL';
-  room.sendAction({ type });
-});
-
-el.resetBtn.addEventListener('click', () => {
-  room.sendAction({ type: 'RESET_GAME' });
-});
-
-el.retryBtn.addEventListener('click', () => {
-  room.retry();
 });
 
 render();

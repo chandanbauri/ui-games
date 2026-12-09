@@ -56,6 +56,7 @@ export function createSnlState() {
   return {
     pos: { 1: 0, 2: 0 },
     turn: 1,
+    phase: 'roll',
     lastRoll: null,
     winner: null,
     lastEvent: 'Player 1 rolls first',
@@ -179,45 +180,62 @@ function applyTttAction(ttt, player, action) {
 
 function applySnlAction(snl, player, action, rng) {
   if (action.type === 'RESET_GAME') return createSnlState();
-  if (action.type !== 'SNL_ROLL') return null;
   if (snl.winner || snl.turn !== player) return null;
 
-  const roll = rollDie(rng);
-  snl.lastRoll = roll;
-  const from = snl.pos[player];
-  const candidate = from + roll;
+  if (action.type === 'SNL_ROLL') {
+    if (snl.phase !== 'roll') return null;
 
-  if (candidate > 100) {
-    snl.turn = otherPlayer(player);
-    snl.lastEvent = `Player ${player} rolled ${roll} (needs ${100 - from} to finish)`;
+    const roll = rollDie(rng);
+    snl.lastRoll = roll;
+    const from = snl.pos[player];
+    const candidate = from + roll;
+
+    if (candidate > 100) {
+      snl.turn = otherPlayer(player);
+      snl.lastEvent = `Player ${player} rolled ${roll} (needs ${100 - from} to finish)`;
+      return snl;
+    }
+
+    snl.phase = 'move';
+    snl.lastEvent = `Player ${player} rolled ${roll} — select your token to move to #${candidate}`;
     return snl;
   }
 
-  let dest = candidate;
-  let note = `Player ${player} rolled ${roll} → ${candidate}`;
+  if (action.type === 'SNL_MOVE') {
+    if (snl.phase !== 'move' || !snl.lastRoll) return null;
 
-  if (SNL_LADDERS[candidate]) {
-    dest = SNL_LADDERS[candidate];
-    note = `Player ${player} rolled ${roll} → climbed ladder ${candidate} → ${dest}`;
-  } else if (SNL_SNAKES[candidate]) {
-    dest = SNL_SNAKES[candidate];
-    note = `Player ${player} rolled ${roll} → snake bite ${candidate} → ${dest}`;
-  }
+    const roll = snl.lastRoll;
+    const candidate = snl.pos[player] + roll;
+    let dest = candidate;
+    let note = `Player ${player} moved to #${candidate}`;
 
-  snl.pos[player] = dest;
-  if (dest === 100) {
-    snl.winner = player;
-    snl.lastEvent = `Player ${player} rolled ${roll} and reached 100 — Winner!`;
+    if (SNL_LADDERS[candidate]) {
+      dest = SNL_LADDERS[candidate];
+      note = `Player ${player} climbed ladder #${candidate} → #${dest}`;
+    } else if (SNL_SNAKES[candidate]) {
+      dest = SNL_SNAKES[candidate];
+      note = `Player ${player} slid down snake #${candidate} → #${dest}`;
+    }
+
+    snl.pos[player] = dest;
+    if (dest === 100) {
+      snl.winner = player;
+      snl.phase = 'over';
+      snl.lastEvent = `Player ${player} reached 100 — Winner!`;
+      return snl;
+    }
+
+    snl.phase = 'roll';
+    if (roll === 6) {
+      snl.lastEvent = `${note} (Bonus roll for 6!)`;
+    } else {
+      snl.turn = otherPlayer(player);
+      snl.lastEvent = note;
+    }
     return snl;
   }
 
-  if (roll === 6) {
-    snl.lastEvent = `${note} (Bonus roll for 6!)`;
-  } else {
-    snl.turn = otherPlayer(player);
-    snl.lastEvent = note;
-  }
-  return snl;
+  return null;
 }
 
 function applyLudoAction(ludo, player, action, rng) {

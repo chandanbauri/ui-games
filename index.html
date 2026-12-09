@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
   <meta name="referrer" content="strict-origin-when-cross-origin">
   <title>DUO BOARD | 2-Player Online Arena</title>
@@ -35,6 +35,7 @@
 </head>
 <body>
   <canvas id="bg-3d" class="bg-3d" aria-hidden="true"></canvas>
+
   <header class="topbar">
     <div class="brand">
       <h1>DUO<span class="accent">BOARD</span></h1>
@@ -44,7 +45,7 @@
     <div class="presence" aria-label="Room occupancy">
       <span id="online-pill" class="pill pill-waiting">
         <span class="dot" aria-hidden="true"></span>
-        <span id="online-count">0 / 2 Online</span>
+        <span id="online-count">0 / 2</span>
       </span>
       <span id="role-pill" class="pill pill-role" hidden></span>
     </div>
@@ -84,7 +85,10 @@
     <div id="arena-shell" class="arena" hidden>
       <div class="arena-head">
         <h2 id="game-title" class="game-title">Ludo</h2>
-        <button type="button" id="change-game-btn" class="btn btn-secondary" hidden>Change Game</button>
+        <div class="arena-actions">
+          <button type="button" id="change-game-btn" class="btn btn-quiet" hidden>Switch</button>
+          <button type="button" id="reset-btn" class="btn btn-quiet">New Game</button>
+        </div>
       </div>
 
       <section class="status-bar" aria-label="Match status">
@@ -92,22 +96,29 @@
           <span id="turn-badge" class="turn-badge">Waiting for P2</span>
           <p id="event-text" class="event-text" aria-live="polite">Connecting to 2-player room…</p>
         </div>
-
-        <div class="controls">
-          <div id="dice-box" class="dice-box" hidden>
-            <canvas id="dice-3d" class="dice-3d" width="52" height="52" aria-hidden="true" hidden></canvas>
-            <span id="dice-face" class="dice-face" aria-live="polite" aria-label="Last dice roll">–</span>
-            <button type="button" id="roll-btn" class="btn btn-primary">Roll Dice</button>
-          </div>
-          <button type="button" id="reset-btn" class="btn btn-secondary">New Game</button>
-        </div>
+        <div id="scoreboard" class="scoreboard" aria-label="Game details"></div>
       </section>
 
-      <div id="scoreboard" class="scoreboard" aria-label="Game details"></div>
-
       <section id="board-stage" class="board-stage" aria-label="Game board"></section>
+
+      <div id="action-dock" class="action-dock" hidden>
+        <div id="dice-box" class="dice-box">
+          <canvas id="dice-3d" class="dice-3d" width="52" height="52" aria-hidden="true" hidden></canvas>
+          <span id="dice-face" class="dice-face" aria-live="polite" aria-label="Last dice roll">–</span>
+          <button type="button" id="roll-btn" class="btn btn-primary roll-btn">Roll Dice</button>
+        </div>
+      </div>
     </div>
   </main>
+
+  <dialog id="confirm-dialog" class="confirm-dialog" aria-labelledby="confirm-title" closedby="any">
+    <h1 id="confirm-title" class="dialog-title">Start a new game?</h1>
+    <p id="confirm-desc" class="dialog-desc">Current match progress will be cleared for both players.</p>
+    <form method="dialog" class="dialog-actions">
+      <button type="submit" value="cancel" class="btn btn-secondary" autofocus>Cancel</button>
+      <button type="submit" value="confirm" class="btn btn-primary">Confirm</button>
+    </form>
+  </dialog>
 
   <aside id="chat-widget" class="chat-widget" aria-label="Session chat" hidden>
     <section id="chat-panel" class="chat-panel" aria-labelledby="chat-heading" hidden>

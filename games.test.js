@@ -75,31 +75,43 @@ test('Snake & Ladder board geometry, ladders, snakes, exact 100, and bonus roll'
   let s = createInitialState();
   s = applyAction(s, 1, { type: 'SELECT_GAME', game: 'snl' });
 
-  // Roll 4 -> climbs ladder 4 -> 25, passes turn
+  // Roll 4 -> waits in 'move' phase until player selects token -> climbs ladder 4 -> 25
   s = applyAction(s, 1, { type: 'SNL_ROLL' }, fixedRng(4));
+  assert.equal(s.snl.pos[1], 0);
+  assert.equal(s.snl.phase, 'move');
+  assert.equal(s.snl.turn, 1);
+  // Cannot roll again before moving token
+  assert.equal(applyAction(s, 1, { type: 'SNL_ROLL' }, fixedRng(2)), s);
+  s = applyAction(s, 1, { type: 'SNL_MOVE' });
   assert.equal(s.snl.pos[1], 25);
+  assert.equal(s.snl.phase, 'roll');
   assert.equal(s.snl.turn, 2);
 
-  // Roll 6 -> lands on 6, keeps bonus turn
+  // Roll 6 -> move token -> lands on 6, keeps bonus turn
   s = applyAction(s, 2, { type: 'SNL_ROLL' }, fixedRng(6));
+  s = applyAction(s, 2, { type: 'SNL_MOVE' });
   assert.equal(s.snl.pos[2], 6);
   assert.equal(s.snl.turn, 2);
 
-  // Overshooting 100 keeps position and passes turn
+  // Overshooting 100 keeps position and passes turn immediately
   s.snl.pos[2] = 98;
   s = applyAction(s, 2, { type: 'SNL_ROLL' }, fixedRng(5));
   assert.equal(s.snl.pos[2], 98);
+  assert.equal(s.snl.phase, 'roll');
   assert.equal(s.snl.turn, 1);
 
-  // Snake bite slides down
+  // Snake bite slides down after manual move
   s.snl.pos[1] = 24;
   s = applyAction(s, 1, { type: 'SNL_ROLL' }, fixedRng(3));
+  s = applyAction(s, 1, { type: 'SNL_MOVE' });
   assert.equal(s.snl.pos[1], 5);
 
   // Exact 100 wins
   s.snl.pos[2] = 96;
   s = applyAction(s, 2, { type: 'SNL_ROLL' }, fixedRng(4));
+  s = applyAction(s, 2, { type: 'SNL_MOVE' });
   assert.equal(s.snl.winner, 2);
+  assert.equal(s.snl.phase, 'over');
 });
 
 test('Ludo outer loop, deploy-on-6, safe squares, capture, and home finish', () => {
